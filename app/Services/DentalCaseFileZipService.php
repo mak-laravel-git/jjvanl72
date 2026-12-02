@@ -10,6 +10,17 @@ use ZipArchive;
 
 class DentalCaseFileZipService
 {
+    public const PRESCRIPTION_CODE = 'prescription';
+
+    public const PRESCRIPTION_FOLDER = 'prescription';
+
+    public const CASE_FILES_FOLDER = 'case-files';
+
+    /**
+     * Zip the case's stored files: uploaded case files go in `case-files/` and
+     * the generated prescription PDF in `prescription/`. Files missing from
+     * storage are skipped, so a case with only a prescription still downloads.
+     */
     public function download(DentalCase $case): BinaryFileResponse
     {
         $case->loadMissing('files');
@@ -45,9 +56,15 @@ class DentalCaseFileZipService
                 continue;
             }
 
+            $contents = $disk->get($file->storage_path);
+
+            if (! is_string($contents)) {
+                continue;
+            }
+
             $entryName = $this->uniqueZipEntryName($file, $usedNames);
             $usedNames[$entryName] = true;
-            $zip->addFromString($entryName, $disk->get($file->storage_path));
+            $zip->addFromString($entryName, $contents);
             $added++;
         }
 
@@ -70,13 +87,20 @@ class DentalCaseFileZipService
      */
     private function uniqueZipEntryName(DentalCaseFile $file, array $usedNames): string
     {
-        $base = trim($file->requirement_code_snapshot.'-'.$file->original_name, '-');
-        $base = $base === '' ? 'file-'.$file->id : $base;
+        $isPrescription = $file->requirement_code_snapshot === self::PRESCRIPTION_CODE;
+        $folder = $isPrescription ? self::PRESCRIPTION_FOLDER : self::CASE_FILES_FOLDER;
 
-        if (! isset($usedNames[$base])) {
-            return $base;
+        $name = $isPrescription
+            ? $file->original_name
+            : trim($file->requirement_code_snapshot.'-'.$file->original_name, '-');
+        $name = $name === '' ? 'file-'.$file->id : $name;
+
+        $entry = $folder.'/'.$name;
+
+        if (! isset($usedNames[$entry])) {
+            return $entry;
         }
 
-        return $file->id.'-'.$base;
+        return $folder.'/'.$file->id.'-'.$name;
     }
 }
