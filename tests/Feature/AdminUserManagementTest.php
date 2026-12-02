@@ -99,6 +99,45 @@ test('admins can download case files as a zip', function () {
         ->assertDownload('ADX-44323-files.zip');
 });
 
+test('admin case zip puts the prescription in its own folder and skips missing case files', function () {
+    Storage::fake('local');
+
+    $admin = createAdminPanelUser('cases-prescription-zip@dev.com');
+    $case = DentalCase::factory()->submitted()->create(['case_number' => 'ADX-55001']);
+    $prescriptionPath = 'dental-cases/'.$case->id.'/rx.pdf';
+    Storage::disk('local')->put($prescriptionPath, 'prescription-bytes');
+
+    DentalCaseFile::factory()->create([
+        'case_id' => $case->id,
+        'requirement_code_snapshot' => 'prescription',
+        'storage_disk' => 'local',
+        'storage_path' => $prescriptionPath,
+        'original_name' => 'ADX-55001-prescription.pdf',
+        'uploaded_by_user_id' => $admin->id,
+    ]);
+    DentalCaseFile::factory()->create([
+        'case_id' => $case->id,
+        'requirement_code_snapshot' => 'upperArch',
+        'storage_disk' => 'local',
+        'storage_path' => 'dental-cases/'.$case->id.'/missing.stl',
+        'original_name' => 'missing.stl',
+        'uploaded_by_user_id' => $admin->id,
+    ]);
+
+    $response = $this->actingAs($admin)
+        ->get(route('admin.cases.files.download', $case->case_number))
+        ->assertOk()
+        ->assertDownload('ADX-55001-files.zip');
+
+    $zip = new ZipArchive;
+    $zip->open($response->baseResponse->getFile()->getPathname());
+
+    expect($zip->numFiles)->toBe(1)
+        ->and($zip->getNameIndex(0))->toBe('prescription/ADX-55001-prescription.pdf');
+
+    $zip->close();
+});
+
 test('admin case download returns 404 when a case has no files', function () {
     $admin = createAdminPanelUser('cases-no-files@dev.com');
     $case = DentalCase::factory()->submitted()->create();
