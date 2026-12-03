@@ -46,7 +46,7 @@ return [
 
     'queue' => env('SCOUT_QUEUE', false)
         ? [
-            'connection' => env('SCOUT_QUEUE_CONNECTION', 'redis'),
+            'connection' => env('SCOUT_QUEUE_CONNECTION', 'database'),
             'queue' => env('SCOUT_QUEUE_NAME', 'scout'),
         ]
         : false,
