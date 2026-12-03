@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Backend\User;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreDentalCaseRequest extends FormRequest
 {
@@ -23,7 +24,16 @@ class StoreDentalCaseRequest extends FormRequest
      */
     public function rules(): array
     {
-        return $this->caseRules();
+        return [
+            ...$this->caseRules(),
+            // Optional: the create page reserves one so the PDF can print it.
+            'case_number' => [
+                'nullable',
+                'string',
+                'regex:/^ADX-\d{5}$/',
+                Rule::unique('dental_cases', 'case_number'),
+            ],
+        ];
     }
 
     /**
@@ -31,7 +41,11 @@ class StoreDentalCaseRequest extends FormRequest
      */
     public function messages(): array
     {
-        return $this->caseMessages();
+        return [
+            ...$this->caseMessages(),
+            'case_number.unique' => 'That Case ID was just taken. A new one was assigned — please save again.',
+            'case_number.regex' => 'The Case ID format is invalid.',
+        ];
     }
 
     /**

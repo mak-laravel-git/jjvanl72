@@ -3,6 +3,7 @@
 use App\Enums\DentalCaseStatus;
 use App\Models\DentalCase;
 use App\Models\DentalCaseFile;
+use App\Models\DentalCaseItem;
 use App\Models\DentalClient;
 use App\Models\DentalProduct;
 use App\Models\DentalProductGroup;
@@ -136,6 +137,94 @@ test('admin case zip puts the prescription in its own folder and skips missing c
         ->and($zip->getNameIndex(0))->toBe('prescription/ADX-55001-prescription.pdf');
 
     $zip->close();
+});
+
+test('admins can download the stored prescription pdf', function () {
+    Storage::fake('local');
+
+    $admin = createAdminPanelUser('cases-rx-stored@dev.com');
+    $case = DentalCase::factory()->submitted()->create(['case_number' => 'ADX-56001']);
+    $path = 'dental-cases/'.$case->id.'/rx.pdf';
+    Storage::disk('local')->put($path, '%PDF-stored');
+
+    DentalCaseFile::factory()->create([
+        'case_id' => $case->id,
+        'requirement_code_snapshot' => 'prescription',
+        'storage_disk' => 'local',
+        'storage_path' => $path,
+        'original_name' => 'ADX-56001-prescription.pdf',
+        'uploaded_by_user_id' => $admin->id,
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.cases.prescription.show', $case->case_number))
+        ->assertOk()
+        ->assertDownload('ADX-56001-prescription.pdf');
+});
+
+test('admin prescription download returns 404 when none is stored or the file is missing', function () {
+    Storage::fake('local');
+
+    $admin = createAdminPanelUser('cases-rx-missing@dev.com');
+    $case = DentalCase::factory()->submitted()->create();
+
+    $this->actingAs($admin)
+        ->get(route('admin.cases.prescription.show', $case->case_number))
+        ->assertNotFound();
+
+    DentalCaseFile::factory()->create([
+        'case_id' => $case->id,
+        'requirement_code_snapshot' => 'prescription',
+        'storage_disk' => 'local',
+        'storage_path' => 'dental-cases/'.$case->id.'/gone.pdf',
+        'original_name' => 'gone.pdf',
+        'uploaded_by_user_id' => $admin->id,
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.cases.prescription.show', $case->case_number))
+        ->assertNotFound();
+});
+
+test('admin prescription draft returns case data for a price-free pdf', function () {
+    $admin = createAdminPanelUser('cases-rx-draft@dev.com');
+    $client = DentalClient::factory()->create([
+        'address' => '12 Clinic Road, Dhaka',
+        'office_number' => '0155500000',
+    ]);
+    $case = DentalCase::factory()->configureFor($admin, $client)->submitted()->create(['case_number' => 'ADX-56002']);
+    DentalCaseItem::factory()->create(['case_id' => $case->id]);
+
+    $this->actingAs($admin)
+        ->getJson(route('admin.cases.prescription.draft', $case->case_number))
+        ->assertOk()
+        ->assertJsonPath('caseReference', 'ADX-56002')
+        ->assertJsonPath('draft.client', $client->name)
+        ->assertJsonPath('draft.clientAddress', '12 Clinic Road, Dhaka')
+        ->assertJsonPath('draft.clientOfficeNumber', '0155500000')
+        ->assertJsonCount(1, 'draft.items')
+        ->assertJsonStructure(['draft' => ['items'], 'catalog' => ['products']]);
+});
+
+test('admin prescription draft returns 404 when the case has no items', function () {
+    $admin = createAdminPanelUser('cases-rx-empty@dev.com');
+    $case = DentalCase::factory()->submitted()->create();
+
+    $this->actingAs($admin)
+        ->getJson(route('admin.cases.prescription.draft', $case->case_number))
+        ->assertNotFound();
+});
+
+test('admin case list flags cases that have prescription items', function () {
+    $admin = createAdminPanelUser('cases-rx-flag@dev.com');
+    $case = DentalCase::factory()->submitted()->create();
+    DentalCaseItem::factory()->create(['case_id' => $case->id]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.cases.index'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('cases.0.has_prescription_items', true)
+        );
 });
 
 test('admin case download returns 404 when a case has no files', function () {

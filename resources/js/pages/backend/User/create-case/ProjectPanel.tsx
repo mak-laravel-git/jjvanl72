@@ -6,6 +6,8 @@ import type { AssignedClient } from './types';
 type ProjectPanelProps = {
     clients: AssignedClient[];
     clientId?: number | null;
+    /** Submitters cannot pick a client: it is fixed by their account / the case. */
+    clientLocked?: boolean;
     patientName: string;
     dueDate: string;
     description: string;
@@ -43,6 +45,7 @@ function projectHelpText(
 export default function ProjectPanel({
     clients,
     clientId,
+    clientLocked = false,
     patientName,
     dueDate,
     description,
@@ -85,6 +88,17 @@ export default function ProjectPanel({
                         >
                             <select
                                 value={clientId ?? ''}
+                                disabled={clientLocked}
+                                title={
+                                    clientLocked
+                                        ? 'Cases are created under your own client.'
+                                        : undefined
+                                }
+                                style={
+                                    clientLocked
+                                        ? { cursor: 'not-allowed', opacity: 0.85 }
+                                        : undefined
+                                }
                                 onChange={(event) => {
                                     const selectedId = Number(event.target.value);
                                     const selected =
@@ -95,7 +109,9 @@ export default function ProjectPanel({
                                     onClientChange(selected);
                                 }}
                             >
-                                <option value="">Select client</option>
+                                {!clientLocked && (
+                                    <option value="">Select client</option>
+                                )}
                                 {clients.map((option) => (
                                     <option key={option.id} value={option.id}>
                                         {option.name}

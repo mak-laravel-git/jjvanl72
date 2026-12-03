@@ -34,6 +34,8 @@ class UserProfileController extends Controller
                 'location' => $user->location,
                 'business_name' => $user->client?->name,
                 'can_manage_business_name' => $user->client_id !== null,
+                'address' => $user->client?->address,
+                'office_number' => $user->client?->office_number,
                 'company_name' => $user->company_name,
                 'business_registration' => $user->business_registration,
                 'production_capacity' => $user->production_capacity,
@@ -58,7 +60,7 @@ class UserProfileController extends Controller
         $data = $request->validated();
 
         $payload = collect($data)
-            ->except(['password', 'password_confirmation', 'current_password', 'avatar', 'remove_avatar', 'email', 'business_name'])
+            ->except(['password', 'password_confirmation', 'current_password', 'avatar', 'remove_avatar', 'email', 'business_name', 'address', 'office_number'])
             ->all();
 
         if (array_key_exists('notification_preferences', $payload)) {
@@ -98,11 +100,24 @@ class UserProfileController extends Controller
         $user->save();
         $user->searchable();
 
-        if ($user->client_id !== null && array_key_exists('business_name', $data)) {
+        if ($user->client_id !== null) {
             $user->loadMissing('client');
-            $user->client?->update([
-                'name' => trim((string) $data['business_name']),
-            ]);
+
+            $clientChanges = [];
+
+            if (array_key_exists('business_name', $data)) {
+                $clientChanges['name'] = trim((string) $data['business_name']);
+            }
+
+            foreach (['address', 'office_number'] as $field) {
+                if (array_key_exists($field, $data)) {
+                    $clientChanges[$field] = $data[$field] === null ? null : trim((string) $data[$field]);
+                }
+            }
+
+            if ($clientChanges !== []) {
+                $user->client?->update($clientChanges);
+            }
         }
 
         if ($emailChanged) {

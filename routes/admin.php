@@ -93,6 +93,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 ->name('cases.update');
             Route::get('/cases/{case}/files/download', [AllCasesController::class, 'downloadFiles'])
                 ->name('cases.files.download');
+            Route::get('/cases/{case}/prescription', [AllCasesController::class, 'prescription'])
+                ->name('cases.prescription.show');
+            Route::get('/cases/{case}/prescription/draft', [AllCasesController::class, 'prescriptionDraft'])
+                ->name('cases.prescription.draft');
         });
 
         Route::middleware('permission:dental-clients.view')->group(function () {

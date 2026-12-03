@@ -285,7 +285,7 @@ export default function ReviewCheckoutModal({
                             <p>
                                 Case Reference: <strong>{caseReference}</strong>
                                 <br />
-                                Case ID: <strong>{draft.id || '?'}</strong>
+                                Case ID: <strong>{draft.caseNumber || '?'}</strong>
                                 <br />
                                 Service: <strong>{serviceLabel(draft.service)}</strong>
                             </p>
@@ -508,7 +508,7 @@ export default function ReviewCheckoutModal({
                                             {draft.patientName || 'Unnamed Patient'}
                                         </strong>
                                         <small>
-                                            {draft.id || caseReference}
+                                            {draft.caseNumber || caseReference}
                                             {' \u00B7 '}
                                             {draft.client}
                                             {' \u00B7 '}Due:{' '}

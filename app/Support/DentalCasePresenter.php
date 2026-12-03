@@ -25,6 +25,8 @@ class DentalCasePresenter
             'id' => $client->id,
             'name' => $client->name,
             'code' => $client->code,
+            'address' => $client->address,
+            'officeNumber' => $client->office_number,
         ];
     }
 
@@ -40,6 +42,8 @@ class DentalCasePresenter
             'databaseId' => $case->id,
             'client' => $case->client?->name ?? '',
             'clientId' => $case->client_id,
+            'clientAddress' => $case->client?->address,
+            'clientOfficeNumber' => $case->client?->office_number,
             'reference' => $case->reference ?? '',
             'patientName' => $case->patient_name_snapshot,
             'dueDate' => $case->due_date?->toDateString() ?? '',

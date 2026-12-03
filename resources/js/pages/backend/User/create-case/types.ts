@@ -147,6 +147,8 @@ export type AssignedClient = {
     id: number;
     name: string;
     code: string;
+    address?: string | null;
+    officeNumber?: string | null;
 };
 
 export type CaseFileSlotDraft = {
@@ -165,6 +167,9 @@ export type CaseDraft = {
     databaseId?: number;
     client: string;
     clientId?: number | null;
+    /** Client location printed on the prescription PDF. */
+    clientAddress?: string | null;
+    clientOfficeNumber?: string | null;
     reference: string;
     patientName: string;
     dueDate: string;

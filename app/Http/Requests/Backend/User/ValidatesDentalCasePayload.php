@@ -4,6 +4,7 @@ namespace App\Http\Requests\Backend\User;
 
 use App\Enums\CaseOutput;
 use App\Enums\CaseService;
+use App\Models\DentalCase;
 use App\Support\CaseCreateCatalog;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -37,11 +38,33 @@ trait ValidatesDentalCasePayload
             $this->merge(['file_slots' => is_array($decoded) ? $decoded : []]);
         }
 
+        $this->lockClientToSubmitter();
+
         $reference = trim((string) $this->input('reference', ''));
 
         $this->merge([
             'reference' => $reference === '' ? null : $reference,
             'notes' => $this->input('notes', $this->input('description')),
+        ]);
+    }
+
+    /**
+     * Submitters (Dentist, Denturist, Lab) with an active client cannot pick a
+     * client: new cases use their own client and edits keep the case's client.
+     * Admins have no client and keep the free choice.
+     */
+    private function lockClientToSubmitter(): void
+    {
+        $client = $this->user()?->client;
+
+        if ($client === null || ! $client->is_active) {
+            return;
+        }
+
+        $case = $this->route('dentalCase');
+
+        $this->merge([
+            'client_id' => $case instanceof DentalCase ? $case->client_id : $client->id,
         ]);
     }
 

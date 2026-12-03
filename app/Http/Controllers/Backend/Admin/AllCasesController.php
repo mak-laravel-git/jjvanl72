@@ -6,14 +6,20 @@ use App\Http\Controllers\Backend\User\CreateCaseController;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Backend\User\UpdateDentalCaseRequest;
 use App\Models\DentalCase;
+use App\Models\DentalCaseFile;
 use App\Services\AdminCaseService;
 use App\Services\DentalCaseFileZipService;
 use App\Services\DentalCaseService;
+use App\Support\CaseCreateCatalog;
+use App\Support\DentalCasePresenter;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AllCasesController extends Controller
 {
@@ -89,5 +95,53 @@ class AllCasesController extends Controller
         abort_if($record === null, 404);
 
         return $this->caseFileZips->download($record);
+    }
+
+    /**
+     * Streams the prescription PDF stored with the case, when one exists.
+     */
+    public function prescription(string $case): StreamedResponse
+    {
+        abort_unless(request()->user()?->can('cases.view') ?? false, 403);
+
+        $record = DentalCase::query()
+            ->where('case_number', $case)
+            ->first();
+
+        abort_if($record === null, 404);
+
+        $file = $record->files()
+            ->where('requirement_code_snapshot', DentalCaseFileZipService::PRESCRIPTION_CODE)
+            ->latest('id')
+            ->get()
+            ->first(fn (DentalCaseFile $candidate): bool => Storage::disk($candidate->storage_disk)->exists($candidate->storage_path));
+
+        abort_if($file === null, 404);
+
+        return Storage::disk($file->storage_disk)->download($file->storage_path, $file->original_name, [
+            'Content-Type' => 'application/pdf',
+        ]);
+    }
+
+    /**
+     * Case data the browser needs to generate a price-free prescription PDF
+     * when no prescription file was stored for the case.
+     */
+    public function prescriptionDraft(string $case): JsonResponse
+    {
+        abort_unless(request()->user()?->can('cases.view') ?? false, 403);
+
+        $record = DentalCase::query()
+            ->with(['client', 'patient', 'items.teeth', 'items.product', 'files'])
+            ->where('case_number', $case)
+            ->first();
+
+        abort_if($record === null || $record->items->isEmpty(), 404);
+
+        return response()->json([
+            'draft' => DentalCasePresenter::toDraft($record),
+            'catalog' => CaseCreateCatalog::forPortal(),
+            'caseReference' => $record->case_number,
+        ]);
     }
 }
