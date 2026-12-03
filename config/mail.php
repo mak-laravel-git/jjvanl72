@@ -134,6 +134,7 @@ return [
             explode(',', (string) env('CASE_NOTIFICATION_EMAIL', '')),
         ))),
         'attachment_max_bytes' => (int) env('CASE_EMAIL_ATTACHMENT_MAX_BYTES', 15 * 1024 * 1024),
+        'link_ttl_days' => (int) env('CASE_EMAIL_LINK_DAYS', 30),
     ],
 
 ];

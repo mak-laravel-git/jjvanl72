@@ -13,6 +13,7 @@ use App\Models\DentalMaterial;
 use App\Models\DentalProduct;
 use App\Models\DentalProductGroup;
 use App\Models\User;
+use App\Services\CaseFileLinkService;
 use App\Support\AppPermissions;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Contracts\Bus\Dispatcher;
@@ -142,6 +143,7 @@ it('still submits the case when no notification address is configured', function
 it('sends the case email with the prescription and files attached and file links in the body', function () {
     Storage::fake('local');
     Mail::fake();
+    config(['app.name' => 'Dental Clinic']);
 
     $case = DentalCase::factory()->submitted()->create(['case_number' => 'ADX-90001']);
     DentalCaseFileSlot::factory()->create(['case_id' => $case->id, 'code' => 'upperArch', 'label' => 'Upper Arch']);
@@ -169,7 +171,7 @@ it('sends the case email with the prescription and files attached and file links
 
     (new SendCaseSubmittedEmailJob($outbox->id))->handle();
 
-    Mail::assertSent(CaseSubmittedMail::class, function (CaseSubmittedMail $mail) use ($prescription, $upper): bool {
+    Mail::assertSent(CaseSubmittedMail::class, function (CaseSubmittedMail $mail) use ($case, $prescription, $upper): bool {
         $html = $mail->render();
 
         return $mail->hasTo('admin@example.com')
@@ -177,8 +179,12 @@ it('sends the case email with the prescription and files attached and file links
             && in_array('upper.stl', caseEmailAttachmentNames($mail), true)
             && str_contains($html, 'ADX-90001')
             && str_contains($html, 'Upper Arch')
-            && str_contains($html, route('admin.cases.files.show', ['case' => 'ADX-90001', 'file' => $prescription->id]))
-            && str_contains($html, route('admin.cases.files.show', ['case' => 'ADX-90001', 'file' => $upper->id]));
+            && str_contains($html, 'RAD Dental Team')
+            && str_contains($html, '>RAD Dental<')
+            && ! str_contains($html, 'Dental Clinic')
+            && ! str_contains($html, '/admin/cases/'.'ADX-90001/files')
+            && caseEmailLinkedFileIds($html) === [$prescription->id, $upper->id]
+            && caseEmailHasZipLink($html, $case->id);
     });
 
     $outbox->refresh();
@@ -338,3 +344,31 @@ it('keeps the submission and its outbox row when the queue is down', function ()
     expect(DentalCase::query()->sole()->isDraft())->toBeFalse()
         ->and(CaseEmailOutbox::query()->sole()->status)->toBe(CaseEmailStatus::Pending);
 });
+
+/**
+ * File ids behind the public "View file" links, in the order they appear.
+ *
+ * @return list<int>
+ */
+function caseEmailLinkedFileIds(string $html): array
+{
+    preg_match_all('#/case-files/([A-Za-z0-9_-]+)#', $html, $matches);
+
+    return collect($matches[1])
+        ->map(fn (string $token): ?array => app(CaseFileLinkService::class)->decode($token))
+        ->filter(fn (?array $payload): bool => $payload !== null && $payload['type'] === CaseFileLinkService::TYPE_FILE)
+        ->map(fn (array $payload): int => $payload['file_id'])
+        ->values()
+        ->all();
+}
+
+function caseEmailHasZipLink(string $html, int $caseId): bool
+{
+    preg_match_all('#/case-files/([A-Za-z0-9_-]+)#', $html, $matches);
+
+    return collect($matches[1])
+        ->map(fn (string $token): ?array => app(CaseFileLinkService::class)->decode($token))
+        ->contains(fn (?array $payload): bool => $payload !== null
+            && $payload['type'] === CaseFileLinkService::TYPE_ZIP
+            && $payload['case_id'] === $caseId);
+}

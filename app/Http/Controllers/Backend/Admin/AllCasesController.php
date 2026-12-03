@@ -99,19 +99,6 @@ class AllCasesController extends Controller
     }
 
     /**
-     * Mime types the browser may render inline; everything else is download-only.
-     *
-     * @var list<string>
-     */
-    private const INLINE_MIME_TYPES = [
-        'image/jpeg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-        'application/pdf',
-    ];
-
-    /**
      * Web viewer opened from the "case created" email links.
      */
     public function showFile(string $case, int $file): Response
@@ -132,7 +119,7 @@ class AllCasesController extends Controller
             : (string) ($record->fileSlots->firstWhere('code', $caseFile->requirement_code_snapshot)?->label
                 ?? Str::headline($caseFile->requirement_code_snapshot));
 
-        $previewable = $this->isInlineViewable($caseFile);
+        $previewable = $caseFile->isInlineViewable();
 
         return Inertia::render('backend/Admin/CaseFileViewer', [
             'caseNumber' => $record->case_number,
@@ -164,7 +151,7 @@ class AllCasesController extends Controller
         abort_if($record === null, 404);
 
         $caseFile = $this->storedCaseFile($record, $file);
-        $inline = ! $request->boolean('download') && $this->isInlineViewable($caseFile);
+        $inline = ! $request->boolean('download') && $caseFile->isInlineViewable();
         $disk = Storage::disk($caseFile->storage_disk);
 
         return $disk->response(
@@ -188,11 +175,6 @@ class AllCasesController extends Controller
         );
 
         return $caseFile;
-    }
-
-    private function isInlineViewable(DentalCaseFile $file): bool
-    {
-        return in_array(strtolower($file->mime_type), self::INLINE_MIME_TYPES, true);
     }
 
     /**

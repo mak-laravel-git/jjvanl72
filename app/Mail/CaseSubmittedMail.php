@@ -6,6 +6,7 @@ use App\Enums\CaseOutput;
 use App\Enums\CaseService;
 use App\Models\DentalCase;
 use App\Models\DentalCaseFile;
+use App\Services\CaseFileLinkService;
 use App\Services\DentalCaseFileZipService;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Attachment;
@@ -52,7 +53,8 @@ class CaseSubmittedMail extends Mailable
                 'caseUrl' => route('admin.cases.index', ['search' => $this->case->case_number]),
                 'zipUrl' => $this->fileRows() === []
                     ? null
-                    : route('admin.cases.files.download', ['case' => $this->case->case_number]),
+                    : app(CaseFileLinkService::class)->zipUrl($this->case),
+                'linkDays' => max(1, (int) config('mail.case_notifications.link_ttl_days', 30)),
                 'files' => $this->fileRows(),
             ],
         );
@@ -88,6 +90,7 @@ class CaseSubmittedMail extends Mailable
             return $this->fileRows;
         }
 
+        $links = app(CaseFileLinkService::class);
         $labels = $this->case->fileSlots->pluck('label', 'code');
         $limit = (int) config('mail.case_notifications.attachment_max_bytes');
         $total = 0;
@@ -118,10 +121,7 @@ class CaseSubmittedMail extends Mailable
                     : (string) ($labels[$file->requirement_code_snapshot]
                         ?? Str::headline($file->requirement_code_snapshot)),
                 'size' => format_file_size($size),
-                'url' => route('admin.cases.files.show', [
-                    'case' => $this->case->case_number,
-                    'file' => $file->id,
-                ]),
+                'url' => $links->fileUrl($file),
                 'attached' => $attached,
             ];
         }

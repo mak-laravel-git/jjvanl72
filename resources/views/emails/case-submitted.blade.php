@@ -12,7 +12,7 @@
             <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden;">
                 <tr>
                     <td style="background:#0f766e;padding:24px 32px;color:#ffffff;">
-                        <div style="font-size:13px;letter-spacing:1px;text-transform:uppercase;opacity:.85;">{{ config('app.name') }}</div>
+                        <div style="font-size:13px;letter-spacing:1px;text-transform:uppercase;opacity:.85;">RAD Dental</div>
                         <div style="font-size:22px;font-weight:bold;margin-top:6px;">A new case has been created</div>
                     </td>
                 </tr>
@@ -41,8 +41,8 @@
                         <h2 style="font-size:16px;margin:26px 0 8px;">Case files</h2>
                         @if(count($files) > 0)
                             <p style="margin:0 0 10px;font-size:13px;color:#6b7280;">
-                                Each link opens the file in the web application (log in if asked). Images and PDFs display right in the browser;
-                                other file types can be downloaded from the same page. Files marked “Attached” are also included with this email.
+                                Each link opens the file straight away, with no login needed: images and PDFs display in your browser and other file types
+                                download automatically. Files marked “Attached” are also included with this email.
                             </p>
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;border-collapse:collapse;">
                                 @foreach($files as $row)
@@ -69,12 +69,13 @@
                             <p style="margin:0;color:#6b7280;">No files were uploaded with this case.</p>
                         @endif
 
-                        <p style="margin:28px 0 0;">Warm regards,<br>The {{ config('app.name') }} team</p>
+                        <p style="margin:28px 0 0;">Warm regards,<br>RAD Dental Team</p>
                     </td>
                 </tr>
                 <tr>
                     <td style="padding:16px 32px;background:#f9fafb;font-size:12px;color:#9ca3af;">
-                        This is an automatic notification. File links require you to sign in as an administrator.
+                        This is an automatic notification. The file links are private and stay valid for {{ $linkDays }} days.
+                        Anyone who has this email can open them, so please don&rsquo;t forward it.
                     </td>
                 </tr>
             </table>

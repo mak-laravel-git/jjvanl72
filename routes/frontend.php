@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Frontend\PublicCaseFileController;
 use Illuminate\Support\Facades\Route;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Http\Controllers\AuthenticatedSessionController;
@@ -34,3 +35,8 @@ Route::middleware('guest:'.$guard)->group(function () use ($limiter): void {
 Route::post(RoutePath::for('logout', '/logout'), [AuthenticatedSessionController::class, 'destroy'])
     ->middleware(config('fortify.auth_middleware', 'auth').':'.$guard)
     ->name('logout');
+
+// Encrypted, expiring links from the "case created" email (no login required).
+Route::get('/case-files/{token}', PublicCaseFileController::class)
+    ->middleware('throttle:60,1')
+    ->name('public.case-files.show');
