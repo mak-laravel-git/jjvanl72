@@ -10,7 +10,7 @@ paths:
 
 # Dentist case persistence
 
-Dentists persist cases from create-case (draft and submit). Clients are admin-managed (`dental_clients`). Submitters pick any active client on the case; one client can have many cases. Ownership is `created_by`. Patients are created on first save (`patients.patient_number`).
+Dentists persist cases from create-case (draft and submit). Clients are admin-managed (`dental_clients`). Submitters (Dentist/Denturist/Lab) with an active client **cannot pick a client**: new cases use their own `users.client_id`, and editing keeps the case's existing client (shown read-only; `clientLocked` prop, enforced server-side in `ValidatesDentalCasePayload::lockClientToSubmitter`, which overrides any posted `client_id`). Users without a client and admins (`adminMode`) keep the free picker. One client can have many cases. **Case ID** = `dental_cases.case_number` (`ADX-#####`, unique incl. soft-deleted; `DentalCaseService::generateCaseNumber`). The create page reserves one (`nextCaseNumber` prop → `draft.caseNumber`) so the prescription PDF, built in the browser before the first save, can print it; `StoreDentalCaseRequest` accepts it as optional `case_number` (empty → server generates; taken → validation error and the page reserves a fresh one); updates never change it. The PDF prints `draft.caseNumber` (not `draft.id`, which is the numeric DB id) and omits the Output line unless the service is manufacture. The prescription PDF header prints the client's address and office number, which submitters edit on their profile (`address`, `office_number` on `UserProfileController`, saved to `dental_clients`). Ownership is `created_by`. Patients are created on first save (`patients.patient_number`).
 
 ## Pricing
 

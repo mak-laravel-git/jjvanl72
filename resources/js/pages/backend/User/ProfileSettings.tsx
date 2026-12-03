@@ -54,6 +54,8 @@ type ProfileData = {
     location: string | null;
     business_name: string | null;
     can_manage_business_name: boolean;
+    address: string | null;
+    office_number: string | null;
     company_name: string | null;
     business_registration: string | null;
     production_capacity: number | null;
@@ -122,6 +124,10 @@ function DynamicPortalProfileSettings({
     );
     const [phone, setPhone] = useState(profile.phone ?? '');
     const [location, setLocation] = useState(profile.location ?? '');
+    const [clientAddress, setClientAddress] = useState(profile.address ?? '');
+    const [officeNumber, setOfficeNumber] = useState(
+        profile.office_number ?? '',
+    );
     const [availability, setAvailability] = useState<AvailabilityStatus>(
         profile.availability ?? 'available',
     );
@@ -401,6 +407,50 @@ function DynamicPortalProfileSettings({
                                                     className={inputClass}
                                                 />
                                             </Field>
+                                            {profile.can_manage_business_name ? (
+                                                <>
+                                                    <Field
+                                                        id="address"
+                                                        label="Address (shown on prescription PDF)"
+                                                        error={errors.address}
+                                                    >
+                                                        <input
+                                                            id="address"
+                                                            name="address"
+                                                            type="text"
+                                                            value={clientAddress}
+                                                            onChange={(event) =>
+                                                                setClientAddress(
+                                                                    event.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                            placeholder="Street, City, State ZIP"
+                                                            className={inputClass}
+                                                        />
+                                                    </Field>
+                                                    <Field
+                                                        id="office_number"
+                                                        label="Office number"
+                                                        error={errors.office_number}
+                                                    >
+                                                        <input
+                                                            id="office_number"
+                                                            name="office_number"
+                                                            type="text"
+                                                            value={officeNumber}
+                                                            onChange={(event) =>
+                                                                setOfficeNumber(
+                                                                    event.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                            placeholder="e.g. +1 555 0100"
+                                                            className={inputClass}
+                                                        />
+                                                    </Field>
+                                                </>
+                                            ) : null}
                                         </div>
                                     </Section>
 

@@ -50,18 +50,22 @@ class DentalClientService
     }
 
     /**
-     * @return list<array{id: int, code: string, name: string}>
+     * @return list<array{id: int, code: string, name: string, address?: string|null, officeNumber?: string|null}>
      */
-    public function optionsForForms(): array
+    public function optionsForForms(bool $withContact = false): array
     {
         return $this->model->newQuery()
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'code', 'name'])
+            ->get(['id', 'code', 'name', 'address', 'office_number'])
             ->map(fn (DentalClient $client): array => [
                 'id' => $client->id,
                 'code' => $client->code,
                 'name' => $client->name,
+                ...($withContact ? [
+                    'address' => $client->address,
+                    'officeNumber' => $client->office_number,
+                ] : []),
             ])
             ->values()
             ->all();

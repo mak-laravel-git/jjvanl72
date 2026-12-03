@@ -42,7 +42,7 @@ class DentalCaseService
             ]);
 
             $case = DentalCase::query()->create([
-                'case_number' => $this->uniqueCaseNumber(),
+                'case_number' => $this->caseNumberFor($data),
                 'client_id' => $client->id,
                 'created_by' => $user->id,
                 'patient_id' => $patient->id,
@@ -212,11 +212,17 @@ class DentalCaseService
             return $case;
         }
 
+        $wasDraft = $case->isDraft();
+
         $case->update([
             'status' => DentalCaseStatus::Submitted,
             'submitted_at' => now(),
             'reference' => $this->referenceValue($case->reference) ?? $case->case_number,
         ]);
+
+        if ($wasDraft) {
+            app(CaseSubmissionNotifier::class)->queueFor($case);
+        }
 
         return $case;
     }
@@ -583,13 +589,33 @@ class DentalCaseService
         return $value === '' ? null : $value;
     }
 
-    private function uniqueCaseNumber(): string
+    /**
+     * A case number nobody has used yet (soft-deleted cases still hold theirs
+     * because of the unique index). The create page reserves one up front so
+     * the prescription PDF can print it before the case is first saved.
+     */
+    public function generateCaseNumber(): string
     {
         do {
             $number = 'ADX-'.str_pad((string) random_int(10000, 99999), 5, '0', STR_PAD_LEFT);
-        } while (DentalCase::query()->where('case_number', $number)->exists());
+        } while (DentalCase::query()->withTrashed()->where('case_number', $number)->exists());
 
         return $number;
+    }
+
+    /**
+     * Use the number the create page reserved when it is present and valid,
+     * otherwise (older clients, empty value) generate one as before.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function caseNumberFor(array $data): string
+    {
+        $requested = $data['case_number'] ?? null;
+
+        return is_string($requested) && trim($requested) !== ''
+            ? trim($requested)
+            : $this->generateCaseNumber();
     }
 
     private function uniquePatientNumber(): string

@@ -48,7 +48,7 @@ class AdminCaseService
                 'items',
                 'assignments.user',
             ])
-            ->withCount('files');
+            ->withCount(['files', 'items']);
 
         $service = trim((string) $request->input('filters.service', ''));
 
@@ -176,6 +176,7 @@ class AdminCaseService
             'notes' => $case->notes,
             'files_count' => (int) ($case->files_count ?? 0),
             'has_downloadable_files' => ((int) ($case->files_count ?? 0)) > 0,
+            'has_prescription_items' => ((int) ($case->items_count ?? 0)) > 0,
             'creator' => $case->creator?->name ?? '—',
         ];
     }

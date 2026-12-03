@@ -24,7 +24,10 @@ class CreateCaseController extends Controller
 
     public function create(): Response
     {
-        return Inertia::render('backend/User/CreateCase', $this->pageProps(request()->user()));
+        return Inertia::render('backend/User/CreateCase', [
+            ...$this->pageProps(request()->user()),
+            'nextCaseNumber' => $this->cases->generateCaseNumber(),
+        ]);
     }
 
     public function store(StoreDentalCaseRequest $request): RedirectResponse
@@ -88,6 +91,7 @@ class CreateCaseController extends Controller
      *     catalog: array<string, mixed>,
      *     client: array{id: int, name: string, code: string}|null,
      *     clients: list<array{id: int, code: string, name: string}>,
+     *     clientLocked: bool,
      *     draftCase: array<string, mixed>|null,
      *     adminMode: bool
      * }
@@ -95,7 +99,7 @@ class CreateCaseController extends Controller
     public function pageProps(?User $user, ?DentalCase $dentalCase = null, bool $adminMode = false): array
     {
         return [
-            ...$this->createCaseProps($user, $dentalCase),
+            ...$this->createCaseProps($user, $dentalCase, $adminMode),
             'adminMode' => $adminMode,
         ];
     }
@@ -104,14 +108,15 @@ class CreateCaseController extends Controller
      * @return array{
      *     caseReference: string,
      *     catalog: array<string, mixed>,
-     *     client: array{id: int, name: string, code: string}|null,
-     *     clients: list<array{id: int, code: string, name: string}>,
+     *     client: array{id: int, name: string, code: string, address?: string|null, officeNumber?: string|null}|null,
+     *     clients: list<array{id: int, code: string, name: string, address?: string|null, officeNumber?: string|null}>,
+     *     clientLocked: bool,
      *     draftCase: array<string, mixed>|null
      * }
      */
-    private function createCaseProps(?User $user, ?DentalCase $dentalCase = null): array
+    private function createCaseProps(?User $user, ?DentalCase $dentalCase = null, bool $adminMode = false): array
     {
-        $clients = $this->clients->optionsForForms();
+        $clients = $this->clients->optionsForForms(withContact: $adminMode);
 
         if (
             $dentalCase?->client !== null
@@ -121,6 +126,8 @@ class CreateCaseController extends Controller
                 'id' => $dentalCase->client->id,
                 'code' => $dentalCase->client->code,
                 'name' => $dentalCase->client->name,
+                'address' => $dentalCase->client->address,
+                'officeNumber' => $dentalCase->client->office_number,
             ]);
         }
 
@@ -131,9 +138,17 @@ class CreateCaseController extends Controller
                 'id' => $dentalCase->client->id,
                 'code' => $dentalCase->client->code,
                 'name' => $dentalCase->client->name,
+                'address' => $dentalCase->client->address,
+                'officeNumber' => $dentalCase->client->office_number,
             ];
         } else {
             $default = DentalCasePresenter::clientPayload($user) ?? ($clients[0] ?? null);
+        }
+
+        $clientLocked = ! $adminMode && DentalCasePresenter::clientPayload($user) !== null;
+
+        if ($clientLocked) {
+            $clients = [$default];
         }
 
         return [
@@ -141,6 +156,7 @@ class CreateCaseController extends Controller
             'catalog' => CaseCreateCatalog::forPortal(),
             'client' => $default,
             'clients' => $clients,
+            'clientLocked' => $clientLocked,
             'draftCase' => $dentalCase === null ? null : DentalCasePresenter::toDraft($dentalCase),
         ];
     }

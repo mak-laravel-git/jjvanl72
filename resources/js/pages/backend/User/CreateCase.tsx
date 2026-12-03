@@ -6,6 +6,8 @@ type Props = {
     catalog: CaseCreateCatalog;
     client?: AssignedClient | null;
     clients?: AssignedClient[];
+    clientLocked?: boolean;
+    nextCaseNumber?: string | null;
     draftCase?: CaseDraft | null;
     adminMode?: boolean;
 };

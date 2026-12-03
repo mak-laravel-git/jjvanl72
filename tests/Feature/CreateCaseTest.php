@@ -261,7 +261,7 @@ it('saves a draft for a picked client when the dentist has no assigned client', 
         ->and($case->created_by)->toBe($user->id);
 });
 
-it('saves a draft against a different client than the dentist assigned client', function () {
+it('ignores a posted client and saves under the dentist own client', function () {
     $user = createCaseDentist();
     $otherClient = DentalClient::factory()->create(['is_active' => true]);
 
@@ -273,7 +273,164 @@ it('saves a draft against a different client than the dentist assigned client', 
         ])
         ->assertRedirect();
 
-    expect(DentalCase::query()->first()?->client_id)->toBe($otherClient->id);
+    expect(DentalCase::query()->first()?->client_id)->toBe($user->client_id);
+});
+
+it('reserves a unique case id on the create page and stores it on first save', function () {
+    $user = createCaseDentist();
+    $taken = DentalCase::factory()->configureFor($user)->create();
+    $taken->delete();
+
+    $caseNumber = null;
+
+    $this->actingAs($user)
+        ->get(route('cases.create'))
+        ->assertInertia(function (AssertableInertia $page) use (&$caseNumber, $taken) {
+            $page->where('nextCaseNumber', function (string $value) use (&$caseNumber, $taken): bool {
+                $caseNumber = $value;
+
+                return preg_match('/^ADX-\d{5}$/', $value) === 1 && $value !== $taken->case_number;
+            });
+        });
+
+    $this->actingAs($user)
+        ->post(route('cases.store'), [
+            'intent' => 'draft',
+            'case_number' => $caseNumber,
+            'patient_name' => 'Reserved Id Patient',
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect(DentalCase::query()->where('patient_name_snapshot', 'Reserved Id Patient')->value('case_number'))
+        ->toBe($caseNumber);
+});
+
+it('generates a case id when none is posted', function () {
+    $user = createCaseDentist();
+
+    $this->actingAs($user)
+        ->post(route('cases.store'), [
+            'intent' => 'draft',
+            'case_number' => '',
+            'patient_name' => 'Generated Id Patient',
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect(DentalCase::query()->first()?->case_number)->toMatch('/^ADX-\d{5}$/');
+});
+
+it('rejects a case id that is already used or malformed', function () {
+    $user = createCaseDentist();
+    $existing = DentalCase::factory()->configureFor($user)->create();
+
+    $this->actingAs($user)
+        ->post(route('cases.store'), [
+            'intent' => 'draft',
+            'case_number' => $existing->case_number,
+            'patient_name' => 'Duplicate Id Patient',
+        ])
+        ->assertSessionHasErrors('case_number');
+
+    $this->actingAs($user)
+        ->post(route('cases.store'), [
+            'intent' => 'draft',
+            'case_number' => 'nope',
+            'patient_name' => 'Malformed Id Patient',
+        ])
+        ->assertSessionHasErrors('case_number');
+
+    expect(DentalCase::query()->count())->toBe(1);
+});
+
+it('never changes the case id when a case is updated', function () {
+    $user = createCaseDentist();
+    $case = DentalCase::factory()->configureFor($user)->create(['lock_version' => 1]);
+    $original = $case->case_number;
+
+    $this->actingAs($user)
+        ->put(route('cases.update', $case), [
+            'intent' => 'draft',
+            'case_number' => 'ADX-00001',
+            'patient_name' => 'Same Id Patient',
+            'lock_version' => 1,
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect($case->fresh()->case_number)->toBe($original);
+});
+
+it('defaults to the dentist own client when no client is posted', function () {
+    $user = createCaseDentist();
+
+    $this->actingAs($user)
+        ->post(route('cases.store'), [
+            'intent' => 'draft',
+            'patient_name' => 'No Client Posted',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+
+    expect(DentalCase::query()->first()?->client_id)->toBe($user->client_id);
+});
+
+it('locks the create page client to the dentist own client', function () {
+    $user = createCaseDentist();
+    DentalClient::factory()->create(['is_active' => true]);
+
+    $this->actingAs($user)
+        ->get(route('cases.create'))
+        ->assertInertia(
+            fn (AssertableInertia $page) => $page
+                ->where('clientLocked', true)
+                ->where('client.id', $user->client_id)
+                ->has('clients', 1)
+                ->where('clients.0.id', $user->client_id)
+        );
+});
+
+it('does not lock the client for a user without a client', function () {
+    $user = User::factory()->create(['client_id' => null]);
+    $user->assignRole(AppPermissions::DENTIST_ROLE);
+    DentalClient::factory()->count(2)->create(['is_active' => true]);
+
+    $this->actingAs($user)
+        ->get(route('cases.create'))
+        ->assertInertia(
+            fn (AssertableInertia $page) => $page
+                ->where('clientLocked', false)
+                ->has('clients', 2)
+        );
+});
+
+it('keeps the existing client of an older case when the dentist edits it', function () {
+    $user = createCaseDentist();
+    $legacyClient = DentalClient::factory()->create(['is_active' => true]);
+    $case = DentalCase::factory()->configureFor($user)->create([
+        'client_id' => $legacyClient->id,
+        'status' => DentalCaseStatus::Draft,
+        'lock_version' => 1,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('cases.edit', $case))
+        ->assertInertia(
+            fn (AssertableInertia $page) => $page
+                ->where('clientLocked', true)
+                ->where('draftCase.clientId', $legacyClient->id)
+                ->has('clients', 1)
+                ->where('clients.0.id', $legacyClient->id)
+        );
+
+    $this->actingAs($user)
+        ->put(route('cases.update', $case), [
+            'intent' => 'draft',
+            'client_id' => $user->client_id,
+            'patient_name' => 'Legacy Client Patient',
+            'lock_version' => 1,
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect($case->fresh()->client_id)->toBe($legacyClient->id);
 });
 
 it('allows multiple drafts for the same client', function () {

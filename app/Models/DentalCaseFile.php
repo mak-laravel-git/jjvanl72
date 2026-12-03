@@ -51,6 +51,24 @@ class DentalCaseFile extends Model
     }
 
     /**
+     * Mime types a browser may render inline; every other type is download-only.
+     *
+     * @var list<string>
+     */
+    public const INLINE_MIME_TYPES = [
+        'image/jpeg',
+        'image/png',
+        'image/gif',
+        'image/webp',
+        'application/pdf',
+    ];
+
+    public function isInlineViewable(): bool
+    {
+        return in_array(strtolower((string) $this->mime_type), self::INLINE_MIME_TYPES, true);
+    }
+
+    /**
      * @return BelongsTo<DentalCase, $this>
      */
     public function case(): BelongsTo

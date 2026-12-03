@@ -85,6 +85,50 @@ test('dentist can update profile details without changing email', function () {
     expect($dentist->client?->name)->toBe('Updated Smile Clinic');
 });
 
+test('dentist can view and update the client address and office number', function () {
+    $dentist = createDentist([
+        'client_id' => DentalClient::factory()->create([
+            'address' => '1 Old Rd',
+            'office_number' => '555-0000',
+        ])->id,
+    ]);
+
+    $this->actingAs($dentist)
+        ->get(route('user-profile.edit'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('profile.address', '1 Old Rd')
+            ->where('profile.office_number', '555-0000')
+        );
+
+    $this->actingAs($dentist)
+        ->post(route('user-profile.update'), [
+            'name' => $dentist->name,
+            'email' => $dentist->email,
+            'business_name' => 'SmileWorks Dental Clinic',
+            'address' => ' 12 Main St, Austin, TX 78701 ',
+            'office_number' => '+1 512-555-0100',
+            'availability' => UserAvailability::Available->value,
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect($dentist->fresh()->client)
+        ->address->toBe('12 Main St, Austin, TX 78701')
+        ->office_number->toBe('+1 512-555-0100');
+
+    $this->actingAs($dentist)
+        ->post(route('user-profile.update'), [
+            'name' => $dentist->name,
+            'email' => $dentist->email,
+            'business_name' => 'SmileWorks Dental Clinic',
+            'availability' => UserAvailability::Available->value,
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect($dentist->fresh()->client)
+        ->address->toBe('12 Main St, Austin, TX 78701')
+        ->office_number->toBe('+1 512-555-0100');
+});
+
 test('dentist can update availability and notification preferences', function () {
     $dentist = createDentist();
 

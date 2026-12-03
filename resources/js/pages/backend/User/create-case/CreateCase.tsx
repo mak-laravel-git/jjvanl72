@@ -83,6 +83,9 @@ type Props = {
     catalog: CaseCreateCatalog;
     client?: AssignedClient | null;
     clients?: AssignedClient[];
+    clientLocked?: boolean;
+    /** Case ID reserved for a brand-new case so the PDF can print it. */
+    nextCaseNumber?: string | null;
     draftCase?: CaseDraft | null;
     adminMode?: boolean;
 };
@@ -102,12 +105,37 @@ export default function CreateCasePage({
     catalog,
     client,
     clients = [],
+    clientLocked = false,
+    nextCaseNumber = null,
     draftCase,
     adminMode = false,
 }: Props) {
     const { auth, flash } = usePage<SharedData>().props;
     const defaultClient = client ?? clients[0] ?? null;
     const clientName = defaultClient?.name ?? auth.user?.name ?? 'Client';
+
+    /** Adds the selected client's location so the prescription PDF prints it. */
+    const withClientLocation = useCallback(
+        (source: CaseDraft): CaseDraft => {
+            const match = [...(client ? [client] : []), ...clients].find(
+                (candidate) =>
+                    candidate.id === source.clientId &&
+                    (candidate.address !== undefined ||
+                        candidate.officeNumber !== undefined),
+            );
+
+            if (!match) {
+                return source;
+            }
+
+            return {
+                ...source,
+                clientAddress: match.address ?? null,
+                clientOfficeNumber: match.officeNumber ?? null,
+            };
+        },
+        [client, clients],
+    );
 
     const [draft, setDraft] = useState<CaseDraft>(() => {
         if (draftCase) {
@@ -122,8 +150,24 @@ export default function CreateCasePage({
             };
         }
 
-        return createEmptyDraft(clientName, 'A2', defaultClient?.id ?? null);
+        return {
+            ...createEmptyDraft(clientName, 'A2', defaultClient?.id ?? null),
+            caseNumber: nextCaseNumber ?? undefined,
+        };
     });
+
+    // A fresh Case ID is reserved after the server reports the previous one taken.
+    useEffect(() => {
+        if (!nextCaseNumber) {
+            return;
+        }
+
+        setDraft((previous) =>
+            previous.databaseId || previous.caseNumber === nextCaseNumber
+                ? previous
+                : { ...previous, caseNumber: nextCaseNumber },
+        );
+    }, [nextCaseNumber]);
     const [screen, setScreen] = useState<CaseScreen>('project');
     const [workingTeeth, setWorkingTeeth] = useState<number[]>([]);
     const [selectedArch, setSelectedArch] = useState('');
@@ -380,6 +424,11 @@ export default function CreateCasePage({
             form.append('service', draft.service);
             form.append('output', draft.output);
             form.append('lock_version', String(draft.lockVersion ?? 1));
+
+            if (!draft.databaseId && draft.caseNumber) {
+                form.append('case_number', draft.caseNumber);
+            }
+
             form.append(
                 'items',
                 JSON.stringify(
@@ -450,7 +499,7 @@ export default function CreateCasePage({
             if (draft.items.length > 0) {
                 try {
                     const pdf = await buildPrescriptionPdfFile(
-                        draft,
+                        withClientLocation(draft),
                         catalog,
                         reference || caseReference,
                     );
@@ -471,6 +520,10 @@ export default function CreateCasePage({
                 preserveScroll: true,
                 onError: (errors: Record<string, string | string[]>) => {
                     showToast(firstError(errors));
+
+                    if (errors.case_number) {
+                        router.reload({ only: ['nextCaseNumber'] });
+                    }
                 },
                 onFinish: () => setSaving(false),
             };
@@ -489,7 +542,7 @@ export default function CreateCasePage({
             }
             })();
         },
-        [adminMode, caseReference, catalog, draft, showToast],
+        [adminMode, caseReference, catalog, draft, showToast, withClientLocation],
     );
 
     const startBridgeAdjust = useCallback(
@@ -1374,14 +1427,14 @@ export default function CreateCasePage({
         void (async () => {
             try {
                 const blob = await buildPrescriptionPdfBlob(
-                    draft,
+                    withClientLocation(draft),
                     catalog,
                     caseReference,
                 );
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement('a');
                 link.href = url;
-                link.download = `${draft.reference || draft.id || 'case'}-prescription.pdf`;
+                link.download = `${draft.reference || draft.caseNumber || draft.id || 'case'}-prescription.pdf`;
                 document.body.appendChild(link);
                 link.click();
                 link.remove();
@@ -1390,7 +1443,7 @@ export default function CreateCasePage({
                 showToast('Could not download prescription PDF.');
             }
         })();
-    }, [caseReference, catalog, draft, showToast]);
+    }, [caseReference, catalog, draft, showToast, withClientLocation]);
 
     const handleModalSubmit = useCallback(() => {
         if (modal === 'courier') {
@@ -1494,6 +1547,7 @@ export default function CreateCasePage({
                                 <ProjectPanel
                                     clients={clients}
                                     clientId={draft.clientId}
+                                    clientLocked={clientLocked}
                                     patientName={draft.patientName}
                                     dueDate={draft.dueDate}
                                     description={draft.description}

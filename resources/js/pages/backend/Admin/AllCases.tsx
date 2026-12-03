@@ -39,6 +39,7 @@ type CaseRow = {
     notes: string | null;
     files_count: number;
     has_downloadable_files: boolean;
+    has_prescription_items: boolean;
     creator: string;
 };
 

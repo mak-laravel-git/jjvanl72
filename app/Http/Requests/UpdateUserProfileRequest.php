@@ -35,7 +35,7 @@ class UpdateUserProfileRequest extends FormRequest
             ]);
         }
 
-        foreach (['company_name', 'business_registration', 'production_capacity'] as $field) {
+        foreach (['company_name', 'business_registration', 'production_capacity', 'address', 'office_number'] as $field) {
             if ($this->input($field) === '') {
                 $this->merge([$field => null]);
             }
@@ -82,6 +82,18 @@ class UpdateUserProfileRequest extends FormRequest
                 'required',
                 'string',
                 'max:160',
+            ],
+            'address' => [
+                Rule::excludeIf($user->client_id === null),
+                'nullable',
+                'string',
+                'max:255',
+            ],
+            'office_number' => [
+                Rule::excludeIf($user->client_id === null),
+                'nullable',
+                'string',
+                'max:50',
             ],
             'company_name' => ['nullable', 'string', 'max:255'],
             'business_registration' => ['nullable', 'string', 'max:255'],

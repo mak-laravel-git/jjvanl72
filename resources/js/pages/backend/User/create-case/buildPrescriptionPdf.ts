@@ -13,12 +13,8 @@ import type { CaseCreateCatalog, CaseDraft, PrescriptionItem } from './types';
 
 const PRESCRIPTION_FILE_CODE = 'prescription';
 
-const LAB_NAME = 'SmileBright Dental Lab';
-const LAB_STUB = [
-    'Unit 4, 12 Industrial Drive',
-    'Sydney NSW 2000',
-    'prescription@smilebright.lab',
-];
+/** Prices are hidden on the prescription PDF for now. */
+const SHOW_PRICES = false;
 
 const BRAND = {
     primary: '#073763',
@@ -128,7 +124,7 @@ export async function buildPrescriptionPdfBlob(
         doc.setFontSize(8);
         doc.setTextColor(BRAND.muted);
         doc.text(
-            `${LAB_NAME} · ${draft.reference || caseReference}`,
+            `${draft.client || 'Prescription'} · ${draft.reference || caseReference}`,
             margin,
             pageHeight - 14,
         );
@@ -144,7 +140,12 @@ export async function buildPrescriptionPdfBlob(
         text: string,
         x: number,
         width: number,
-        options?: { bold?: boolean; size?: number; color?: string; gap?: number },
+        options?: {
+            bold?: boolean;
+            size?: number;
+            color?: string;
+            gap?: number;
+        },
     ): void => {
         const size = options?.size ?? 9;
         const gap = options?.gap ?? 3;
@@ -172,7 +173,7 @@ export async function buildPrescriptionPdfBlob(
 
     drawPageChrome();
 
-    // —— Header: brand + stub ——
+    // —— Header: logo + client location ——
     // The logo is a wide wordmark: keep its aspect ratio instead of a square.
     const logoHeight = 40;
     let logoWidth = 0;
@@ -190,17 +191,39 @@ export async function buildPrescriptionPdfBlob(
     }
 
     const brandTextX = logoWidth > 0 ? leftX + logoWidth + 12 : leftX;
+    // Leave room on the right for the "PRESCRIPTION" title.
+    const brandTextWidth = pageWidth - margin - 170 - brandTextX;
+    let headerTextBottom = y;
+
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(16);
+    doc.setFontSize(14);
     doc.setTextColor(BRAND.primary);
-    doc.text(LAB_NAME, brandTextX, y + 16);
+    const clientNameLines: string[] = draft.client
+        ? doc.splitTextToSize(draft.client, brandTextWidth)
+        : [];
+    clientNameLines.forEach((line, index) => {
+        doc.text(line, brandTextX, y + 14 + index * 16);
+    });
+    headerTextBottom = y + 14 + Math.max(clientNameLines.length - 1, 0) * 16;
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(BRAND.muted);
-    LAB_STUB.forEach((line, index) => {
-        doc.text(line, brandTextX, y + 28 + index * 10);
+    const clientAddress = draft.clientAddress?.trim();
+    const clientOffice = draft.clientOfficeNumber?.trim();
+    const locationLines: string[] = [
+        ...(clientAddress
+            ? (doc.splitTextToSize(clientAddress, brandTextWidth) as string[])
+            : []),
+        ...(clientOffice ? [`Tel: ${clientOffice}`] : []),
+    ];
+    locationLines.forEach((line, index) => {
+        doc.text(line, brandTextX, headerTextBottom + 14 + index * 10);
     });
+
+    if (locationLines.length > 0) {
+        headerTextBottom += 14 + (locationLines.length - 1) * 10;
+    }
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(18);
@@ -217,7 +240,7 @@ export async function buildPrescriptionPdfBlob(
         { align: 'right' },
     );
 
-    y += 58;
+    y = Math.max(y + 58, headerTextBottom + 14);
     doc.setDrawColor(BRAND.line);
     doc.setLineWidth(0.8);
     doc.line(margin, y, pageWidth - margin, y);
@@ -229,7 +252,12 @@ export async function buildPrescriptionPdfBlob(
 
     const writeLeft = (
         text: string,
-        options?: { bold?: boolean; size?: number; color?: string; gap?: number },
+        options?: {
+            bold?: boolean;
+            size?: number;
+            color?: string;
+            gap?: number;
+        },
     ): void => {
         const saved = y;
         y = leftY;
@@ -240,7 +268,12 @@ export async function buildPrescriptionPdfBlob(
 
     const writeRight = (
         text: string,
-        options?: { bold?: boolean; size?: number; color?: string; gap?: number },
+        options?: {
+            bold?: boolean;
+            size?: number;
+            color?: string;
+            gap?: number;
+        },
     ): void => {
         const saved = y;
         y = rightY;
@@ -269,7 +302,7 @@ export async function buildPrescriptionPdfBlob(
     leftSection('Case information');
     writeLeft(`Patient: ${draft.patientName || '—'}`, { bold: true, size: 10 });
     writeLeft(`Client: ${draft.client || '—'}`);
-    writeLeft(`Case ID: ${draft.id || '—'}`);
+    writeLeft(`Case ID: ${draft.caseNumber?.trim() || '—'}`);
     writeLeft(`Reference: ${draft.reference || caseReference || '—'}`);
     writeLeft(`Due date: ${draft.dueDate || '—'}`);
     writeLeft(`Impression: ${draft.impressionType || '—'}`);
@@ -281,11 +314,22 @@ export async function buildPrescriptionPdfBlob(
     }
 
     leftSection('Service');
-    writeLeft(`Service: ${serviceLabel(draft.service)}`, { bold: true });
-    writeLeft(`Output: ${outputLabel(draft)}`, { gap: 8 });
+    // Output only applies to manufacturing; omit the line for other services.
+    const showOutput = draft.service === 'manufacture';
+
+    writeLeft(`Service: ${serviceLabel(draft.service)}`, {
+        bold: true,
+        gap: showOutput ? 3 : 8,
+    });
+
+    if (showOutput) {
+        writeLeft(`Output: ${outputLabel(draft)}`, { gap: 8 });
+    }
 
     // —— Right: causes / prices ——
-    rightSection('Causes & prices');
+    const causesTitle = SHOW_PRICES ? 'Causes & prices' : 'Causes';
+
+    rightSection(causesTitle);
 
     const bridgeTeeth = new Set<number>();
     draft.items.forEach((item) => {
@@ -299,13 +343,12 @@ export async function buildPrescriptionPdfBlob(
     } else {
         draft.items.forEach((item, index) => {
             const product = catalog.products[item.productKey];
-            const unit = effectiveUnitPrice(item, catalog, draft);
-            const lineTotal = billedLineAmount(
-                item,
-                bridgeTeeth,
-                catalog,
-                draft,
-            );
+            const unit = SHOW_PRICES
+                ? effectiveUnitPrice(item, catalog, draft)
+                : 0;
+            const lineTotal = SHOW_PRICES
+                ? billedLineAmount(item, bridgeTeeth, catalog, draft)
+                : 0;
             const included =
                 item.kind !== 'bridge' &&
                 item.teeth.length > 0 &&
@@ -319,7 +362,7 @@ export async function buildPrescriptionPdfBlob(
                 leftY = margin + 52;
                 rightY = margin + 52;
                 y = rightY;
-                rightSection('Causes & prices (continued)');
+                rightSection(`${causesTitle} (continued)`);
             }
 
             const title = `${index + 1}. ${prescriptionItemTitle(item, product?.label)}`;
@@ -328,21 +371,26 @@ export async function buildPrescriptionPdfBlob(
                 `Teeth: ${item.teeth.length > 0 ? formatPalmerTeeth(item.teeth) : item.arch || '—'}`,
                 { size: 8, color: BRAND.muted, gap: 2 },
             );
-            writeRight(
-                `Cause: ${product?.label ?? item.productKey}`,
-                { size: 8, gap: 2 },
-            );
+            writeRight(`Cause: ${product?.label ?? item.productKey}`, {
+                size: 8,
+                gap: 2,
+            });
             writeRight(
                 `Material: ${item.material || '—'} · Shade: ${item.shade || draft.shade || '—'}`,
                 { size: 8, gap: 2 },
             );
-            writeRight(prescriptionItemDetail(item, product?.label, draft.items), {
-                size: 8,
-                color: BRAND.muted,
-                gap: 2,
-            });
+            writeRight(
+                prescriptionItemDetail(item, product?.label, draft.items),
+                {
+                    size: 8,
+                    color: BRAND.muted,
+                    gap: 2,
+                },
+            );
 
-            if (included) {
+            if (!SHOW_PRICES) {
+                rightY += 6;
+            } else if (included) {
                 writeRight('Price: included in bridge', {
                     size: 9,
                     color: BRAND.muted,
@@ -355,6 +403,10 @@ export async function buildPrescriptionPdfBlob(
                 );
             }
         });
+    }
+
+    if (!SHOW_PRICES) {
+        return doc.output('blob');
     }
 
     // —— Bottom total ——
@@ -388,7 +440,7 @@ export async function buildPrescriptionPdfFile(
     caseReference: string,
 ): Promise<File> {
     const blob = await buildPrescriptionPdfBlob(draft, catalog, caseReference);
-    const name = `${draft.reference || caseReference || draft.id || 'case'}-prescription.pdf`;
+    const name = `${draft.reference || caseReference || draft.caseNumber || draft.id || 'case'}-prescription.pdf`;
 
     return new File([blob], name, { type: 'application/pdf' });
 }

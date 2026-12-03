@@ -1,7 +1,13 @@
+import { useState } from 'react';
+
 import { AdminModal } from '@/components/admin-modal';
 import { cn } from '@/lib/utils';
 import { edit as editAdminCase } from '@/routes/admin/cases';
 import { download as downloadCaseFiles } from '@/routes/admin/cases/files';
+import {
+    draft as prescriptionDraft,
+    show as showPrescription,
+} from '@/routes/admin/cases/prescription';
 
 const asset = (name: string) => `/images/admin-dashboard/${name}`;
 
@@ -34,6 +40,7 @@ export type CaseDetail = {
     priority: string;
     notes: string | null;
     has_downloadable_files?: boolean;
+    has_prescription_items?: boolean;
 };
 
 interface AdminCaseDetailModalProps {
@@ -63,15 +70,75 @@ function DetailField({ label, value }: { label: string; value: string }) {
     );
 }
 
+function saveBlob(blob: Blob, fileName: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Downloads the case prescription. Uses the stored PDF when there is one;
+ * otherwise generates the (price-free) PDF in the browser from the case data.
+ */
+async function downloadPrescription(caseNumber: string): Promise<void> {
+    const stored = await fetch(showPrescription.url(caseNumber), {
+        headers: { Accept: 'application/pdf' },
+    });
+
+    if (stored.ok) {
+        if (!stored.headers.get('content-type')?.includes('pdf')) {
+            throw new Error('Unexpected prescription response.');
+        }
+
+        saveBlob(await stored.blob(), `${caseNumber}-prescription.pdf`);
+
+        return;
+    }
+
+    if (stored.status !== 404) {
+        throw new Error('Could not download the prescription.');
+    }
+
+    const response = await fetch(prescriptionDraft.url(caseNumber), {
+        headers: { Accept: 'application/json' },
+    });
+
+    if (!response.ok) {
+        throw new Error('This case has no prescription items.');
+    }
+
+    const { draft, catalog, caseReference } = await response.json();
+    const { buildPrescriptionPdfBlob } =
+        await import('@/pages/backend/User/create-case/buildPrescriptionPdf');
+    const blob = await buildPrescriptionPdfBlob(draft, catalog, caseReference);
+
+    saveBlob(blob, `${caseNumber}-prescription.pdf`);
+}
+
 export function AdminCaseDetailModal({
     caseDetail,
     statusClassName,
     onClose,
 }: AdminCaseDetailModalProps) {
+    const [prescriptionRequest, setPrescriptionRequest] = useState<{
+        caseNumber: string;
+        status: 'loading' | 'error';
+    } | null>(null);
+
     if (caseDetail === null) {
         return null;
     }
 
+    const prescriptionStatus =
+        prescriptionRequest?.caseNumber === caseDetail.id
+            ? prescriptionRequest.status
+            : 'idle';
     const currentStep = caseWorkflowSteps.indexOf(caseDetail.status);
     const nextStep =
         currentStep >= 0 ? caseWorkflowSteps[currentStep + 1] : undefined;
@@ -245,6 +312,50 @@ export function AdminCaseDetailModal({
                             </span>
                             Notify Customer
                         </button>
+
+                        {caseDetail.has_prescription_items ||
+                        caseDetail.has_downloadable_files ? (
+                            <button
+                                type="button"
+                                disabled={prescriptionStatus === 'loading'}
+                                onClick={() => {
+                                    const caseNumber = caseDetail.id;
+
+                                    setPrescriptionRequest({
+                                        caseNumber,
+                                        status: 'loading',
+                                    });
+                                    downloadPrescription(caseNumber)
+                                        .then(() =>
+                                            setPrescriptionRequest(null),
+                                        )
+                                        .catch(() =>
+                                            setPrescriptionRequest({
+                                                caseNumber,
+                                                status: 'error',
+                                            }),
+                                        );
+                                }}
+                                className={cn(
+                                    'inline-flex items-center gap-[5.625px] rounded-[9.375px] border border-[#e5e7eb] px-[12.25px] py-[8.5px] text-[11.25px] leading-[15px] font-semibold text-[#4a5565] disabled:cursor-wait disabled:opacity-60',
+                                    prescriptionStatus === 'error' &&
+                                        'border-[#fda4af] text-[#be123c]',
+                                )}
+                            >
+                                <span className="relative block size-[12px] overflow-hidden">
+                                    <img
+                                        src={asset('modal-download.svg')}
+                                        alt=""
+                                        className="size-full"
+                                    />
+                                </span>
+                                {prescriptionStatus === 'loading'
+                                    ? 'Preparing…'
+                                    : prescriptionStatus === 'error'
+                                      ? 'Prescription unavailable'
+                                      : 'Prescription PDF'}
+                            </button>
+                        ) : null}
 
                         {caseDetail.has_downloadable_files ? (
                             <a
