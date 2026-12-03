@@ -93,6 +93,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 ->name('cases.update');
             Route::get('/cases/{case}/files/download', [AllCasesController::class, 'downloadFiles'])
                 ->name('cases.files.download');
+            Route::get('/cases/{case}/files/{file}', [AllCasesController::class, 'showFile'])
+                ->whereNumber('file')
+                ->name('cases.files.show');
+            Route::get('/cases/{case}/files/{file}/raw', [AllCasesController::class, 'rawFile'])
+                ->whereNumber('file')
+                ->name('cases.files.raw');
             Route::get('/cases/{case}/prescription', [AllCasesController::class, 'prescription'])
                 ->name('cases.prescription.show');
             Route::get('/cases/{case}/prescription/draft', [AllCasesController::class, 'prescriptionDraft'])

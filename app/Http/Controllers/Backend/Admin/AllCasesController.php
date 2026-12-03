@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -95,6 +96,103 @@ class AllCasesController extends Controller
         abort_if($record === null, 404);
 
         return $this->caseFileZips->download($record);
+    }
+
+    /**
+     * Mime types the browser may render inline; everything else is download-only.
+     *
+     * @var list<string>
+     */
+    private const INLINE_MIME_TYPES = [
+        'image/jpeg',
+        'image/png',
+        'image/gif',
+        'image/webp',
+        'application/pdf',
+    ];
+
+    /**
+     * Web viewer opened from the "case created" email links.
+     */
+    public function showFile(string $case, int $file): Response
+    {
+        abort_unless(request()->user()?->can('cases.view') ?? false, 403);
+
+        $record = DentalCase::query()
+            ->with('fileSlots')
+            ->where('case_number', $case)
+            ->first();
+
+        abort_if($record === null, 404);
+
+        $caseFile = $this->storedCaseFile($record, $file);
+
+        $slotLabel = $caseFile->requirement_code_snapshot === DentalCaseFileZipService::PRESCRIPTION_CODE
+            ? 'Prescription'
+            : (string) ($record->fileSlots->firstWhere('code', $caseFile->requirement_code_snapshot)?->label
+                ?? Str::headline($caseFile->requirement_code_snapshot));
+
+        $previewable = $this->isInlineViewable($caseFile);
+
+        return Inertia::render('backend/Admin/CaseFileViewer', [
+            'caseNumber' => $record->case_number,
+            'file' => [
+                'id' => $caseFile->id,
+                'label' => $slotLabel,
+                'name' => $caseFile->original_name,
+                'mime' => $caseFile->mime_type,
+                'size' => format_file_size((int) $caseFile->size_bytes),
+                'previewable' => $previewable,
+                'kind' => $previewable
+                    ? (str_starts_with($caseFile->mime_type, 'image/') ? 'image' : 'pdf')
+                    : 'other',
+                'rawUrl' => route('admin.cases.files.raw', ['case' => $record->case_number, 'file' => $caseFile->id]),
+                'downloadUrl' => route('admin.cases.files.raw', ['case' => $record->case_number, 'file' => $caseFile->id, 'download' => 1]),
+            ],
+        ]);
+    }
+
+    /**
+     * Streams one case file: inline for safe types, otherwise as a download.
+     */
+    public function rawFile(Request $request, string $case, int $file): StreamedResponse
+    {
+        abort_unless($request->user()?->can('cases.view') ?? false, 403);
+
+        $record = DentalCase::query()->where('case_number', $case)->first();
+
+        abort_if($record === null, 404);
+
+        $caseFile = $this->storedCaseFile($record, $file);
+        $inline = ! $request->boolean('download') && $this->isInlineViewable($caseFile);
+        $disk = Storage::disk($caseFile->storage_disk);
+
+        return $disk->response(
+            $caseFile->storage_path,
+            $caseFile->original_name,
+            [
+                'Content-Type' => $inline ? $caseFile->mime_type : 'application/octet-stream',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+            $inline ? 'inline' : 'attachment',
+        );
+    }
+
+    private function storedCaseFile(DentalCase $case, int $fileId): DentalCaseFile
+    {
+        $caseFile = $case->files()->whereKey($fileId)->first();
+
+        abort_if(
+            $caseFile === null || ! Storage::disk($caseFile->storage_disk)->exists($caseFile->storage_path),
+            404,
+        );
+
+        return $caseFile;
+    }
+
+    private function isInlineViewable(DentalCaseFile $file): bool
+    {
+        return in_array(strtolower($file->mime_type), self::INLINE_MIME_TYPES, true);
     }
 
     /**

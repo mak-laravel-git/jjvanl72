@@ -212,11 +212,17 @@ class DentalCaseService
             return $case;
         }
 
+        $wasDraft = $case->isDraft();
+
         $case->update([
             'status' => DentalCaseStatus::Submitted,
             'submitted_at' => now(),
             'reference' => $this->referenceValue($case->reference) ?? $case->case_number,
         ]);
+
+        if ($wasDraft) {
+            app(CaseSubmissionNotifier::class)->queueFor($case);
+        }
 
         return $case;
     }

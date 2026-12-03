@@ -115,4 +115,25 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Case Submitted Notifications
+    |--------------------------------------------------------------------------
+    |
+    | Address(es) that receive the "new case created" email when a dentist,
+    | denturist or lab submits a case. Separate several addresses with commas.
+    | Attachments stop once their combined raw size would pass
+    | attachment_max_bytes (default 15 MB, roughly 20 MB after base64);
+    | remaining files appear in the email as links only.
+    |
+    */
+
+    'case_notifications' => [
+        'to' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CASE_NOTIFICATION_EMAIL', '')),
+        ))),
+        'attachment_max_bytes' => (int) env('CASE_EMAIL_ATTACHMENT_MAX_BYTES', 15 * 1024 * 1024),
+    ],
+
 ];
