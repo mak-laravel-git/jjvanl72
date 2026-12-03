@@ -7,14 +7,22 @@ cd /var/www
 mkdir -p storage/framework/{views,sessions,cache} storage/logs bootstrap/cache
 chown -R www-data:www-data storage bootstrap/cache || true
 
+# Redis is only needed when the queue, cache or session store is configured to use it.
+USES_REDIS=false
+for driver in "${QUEUE_CONNECTION:-database}" "${CACHE_STORE:-database}" "${SESSION_DRIVER:-database}"; do
+    if [[ "$driver" == "redis" ]]; then
+        USES_REDIS=true
+    fi
+done
+
 # Confirm Redis PHP extension is loaded (required for CACHE_STORE/QUEUE_CONNECTION=redis)
-if ! php -m | grep -qi '^redis$'; then
+if [[ "$USES_REDIS" == "true" ]] && ! php -m | grep -qi '^redis$'; then
     echo "ERROR: PHP redis extension is not loaded." >&2
     exit 1
 fi
 
-# Optional: wait for Coolify Redis when REDIS_HOST is set
-if [[ -n "${REDIS_HOST:-}" && "${REDIS_HOST}" != "127.0.0.1" ]]; then
+# Optional: wait for Coolify Redis when Redis is in use and REDIS_HOST is set
+if [[ "$USES_REDIS" == "true" && -n "${REDIS_HOST:-}" && "${REDIS_HOST}" != "127.0.0.1" ]]; then
     echo "Waiting for Redis at ${REDIS_HOST}:${REDIS_PORT:-6379}..."
     for i in $(seq 1 30); do
         if php -r "try { \$r=new Redis(); \$r->connect(getenv('REDIS_HOST') ?: '127.0.0.1', (int) (getenv('REDIS_PORT') ?: 6379), 1.0); echo 'ok'; exit(0);} catch (Throwable \$e) { exit(1);}" 2>/dev/null; then
