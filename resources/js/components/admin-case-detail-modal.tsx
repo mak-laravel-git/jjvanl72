@@ -6,6 +6,7 @@ import { edit as editAdminCase } from '@/routes/admin/cases';
 import { download as downloadCaseFiles } from '@/routes/admin/cases/files';
 import {
     draft as prescriptionDraft,
+    regenerate as regenerateStoredPrescription,
     show as showPrescription,
 } from '@/routes/admin/cases/prescription';
 
@@ -105,6 +106,17 @@ async function downloadPrescription(caseNumber: string): Promise<void> {
         throw new Error('Could not download the prescription.');
     }
 
+    saveBlob(
+        await buildPrescriptionFromCase(caseNumber),
+        `${caseNumber}-prescription.pdf`,
+    );
+}
+
+/**
+ * Builds the (price-free) prescription PDF in the browser from the case's
+ * current data, with the same builder the create-case editor uses on save.
+ */
+async function buildPrescriptionFromCase(caseNumber: string): Promise<Blob> {
     const response = await fetch(prescriptionDraft.url(caseNumber), {
         headers: { Accept: 'application/json' },
     });
@@ -116,9 +128,44 @@ async function downloadPrescription(caseNumber: string): Promise<void> {
     const { draft, catalog, caseReference } = await response.json();
     const { buildPrescriptionPdfBlob } =
         await import('@/pages/backend/User/create-case/buildPrescriptionPdf');
-    const blob = await buildPrescriptionPdfBlob(draft, catalog, caseReference);
 
-    saveBlob(blob, `${caseNumber}-prescription.pdf`);
+    return buildPrescriptionPdfBlob(draft, catalog, caseReference);
+}
+
+function getXsrfToken(): string {
+    const match = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+/**
+ * Rebuilds the prescription PDF from the case's current data and replaces the
+ * PDF stored with the case, so every later download uses the new layout.
+ */
+async function regeneratePrescription(caseNumber: string): Promise<void> {
+    const blob = await buildPrescriptionFromCase(caseNumber);
+    const form = new FormData();
+
+    form.append(
+        'prescription',
+        new File([blob], `${caseNumber}-prescription.pdf`, {
+            type: 'application/pdf',
+        }),
+    );
+
+    const response = await fetch(regenerateStoredPrescription.url(caseNumber), {
+        method: 'POST',
+        headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-XSRF-TOKEN': getXsrfToken(),
+        },
+        body: form,
+    });
+
+    if (!response.ok) {
+        throw new Error('Could not regenerate the prescription.');
+    }
 }
 
 export function AdminCaseDetailModal({
@@ -131,6 +178,11 @@ export function AdminCaseDetailModal({
         status: 'loading' | 'error';
     } | null>(null);
 
+    const [regenerateRequest, setRegenerateRequest] = useState<{
+        caseNumber: string;
+        status: 'loading' | 'error' | 'done';
+    } | null>(null);
+
     if (caseDetail === null) {
         return null;
     }
@@ -138,6 +190,10 @@ export function AdminCaseDetailModal({
     const prescriptionStatus =
         prescriptionRequest?.caseNumber === caseDetail.id
             ? prescriptionRequest.status
+            : 'idle';
+    const regenerateStatus =
+        regenerateRequest?.caseNumber === caseDetail.id
+            ? regenerateRequest.status
             : 'idle';
     const currentStep = caseWorkflowSteps.indexOf(caseDetail.status);
     const nextStep =
@@ -354,6 +410,60 @@ export function AdminCaseDetailModal({
                                     : prescriptionStatus === 'error'
                                       ? 'Prescription unavailable'
                                       : 'Prescription PDF'}
+                            </button>
+                        ) : null}
+
+                        {caseDetail.has_prescription_items ? (
+                            <button
+                                type="button"
+                                disabled={regenerateStatus === 'loading'}
+                                onClick={() => {
+                                    const caseNumber = caseDetail.id;
+
+                                    setRegenerateRequest({
+                                        caseNumber,
+                                        status: 'loading',
+                                    });
+                                    regeneratePrescription(caseNumber)
+                                        .then(() => {
+                                            setRegenerateRequest({
+                                                caseNumber,
+                                                status: 'done',
+                                            });
+                                            window.setTimeout(
+                                                () =>
+                                                    setRegenerateRequest(
+                                                        (current) =>
+                                                            current?.status ===
+                                                            'done'
+                                                                ? null
+                                                                : current,
+                                                    ),
+                                                3000,
+                                            );
+                                        })
+                                        .catch(() =>
+                                            setRegenerateRequest({
+                                                caseNumber,
+                                                status: 'error',
+                                            }),
+                                        );
+                                }}
+                                className={cn(
+                                    'inline-flex items-center gap-[5.625px] rounded-[9.375px] border border-[#e5e7eb] px-[12.25px] py-[8.5px] text-[11.25px] leading-[15px] font-semibold text-[#4a5565] disabled:cursor-wait disabled:opacity-60',
+                                    regenerateStatus === 'error' &&
+                                        'border-[#fda4af] text-[#be123c]',
+                                    regenerateStatus === 'done' &&
+                                        'border-[#86efac] text-[#15803d]',
+                                )}
+                            >
+                                {regenerateStatus === 'loading'
+                                    ? 'Regenerating…'
+                                    : regenerateStatus === 'done'
+                                      ? 'PDF regenerated'
+                                      : regenerateStatus === 'error'
+                                        ? 'Regenerate failed, retry'
+                                        : 'Regenerate PDF'}
                             </button>
                         ) : null}
 

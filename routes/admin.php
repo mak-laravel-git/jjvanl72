@@ -103,6 +103,8 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 ->name('cases.prescription.show');
             Route::get('/cases/{case}/prescription/draft', [AllCasesController::class, 'prescriptionDraft'])
                 ->name('cases.prescription.draft');
+            Route::post('/cases/{case}/prescription/regenerate', [AllCasesController::class, 'regeneratePrescription'])
+                ->name('cases.prescription.regenerate');
         });
 
         Route::middleware('permission:dental-clients.view')->group(function () {

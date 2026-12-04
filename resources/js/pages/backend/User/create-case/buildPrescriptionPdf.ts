@@ -6,9 +6,11 @@ import {
     formatPalmerTeeth,
     money,
     prescriptionItemDetail,
+    prescriptionItemOptionRows,
     prescriptionItemTitle,
     serviceLabel,
 } from './helpers';
+import type { PrescriptionOptionRow } from './helpers';
 import type { CaseCreateCatalog, CaseDraft, PrescriptionItem } from './types';
 
 const PRESCRIPTION_FILE_CODE = 'prescription';
@@ -22,6 +24,18 @@ const BRAND = {
     line: '#cbd5e1',
     fill: '#f8fafc',
     text: '#0f172a',
+    box: '#f1f5f9',
+    boxLine: '#e2e8f0',
+};
+
+/** Layout of the per-item options box (points). */
+const OPTION_BOX = {
+    padX: 6,
+    padY: 3,
+    lineHeight: 9.5,
+    labelShare: 0.36,
+    gap: 6,
+    bottomGap: 13,
 };
 
 export function prescriptionFileCode(): string {
@@ -329,6 +343,141 @@ export async function buildPrescriptionPdfBlob(
     // —— Right: causes / prices ——
     const causesTitle = SHOW_PRICES ? 'Causes & prices' : 'Causes';
 
+    const startNewPage = (): void => {
+        doc.addPage();
+        drawPageChrome();
+        leftY = margin + 52;
+        rightY = margin + 52;
+        y = rightY;
+        rightSection(`${causesTitle} (continued)`);
+    };
+
+    const optionLabelWidth = Math.round(
+        (rightWidth - OPTION_BOX.padX * 2) * OPTION_BOX.labelShare,
+    );
+    const optionValueWidth =
+        rightWidth - OPTION_BOX.padX * 2 - optionLabelWidth - OPTION_BOX.gap;
+
+    const layoutOptionRow = (
+        row: PrescriptionOptionRow,
+    ): { labelLines: string[]; valueLines: string[] } => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        const labelLines = doc.splitTextToSize(
+            row.label,
+            optionLabelWidth,
+        ) as string[];
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        // jsPDF cannot break a single very long word (e.g. a pasted URL), so
+        // allow a break every 20 characters to keep it inside the box.
+        const valueLines = doc.splitTextToSize(
+            row.value.replace(/(\S{20})(?=\S)/g, '$1 '),
+            optionValueWidth,
+        ) as string[];
+
+        return { labelLines, valueLines };
+    };
+
+    /** Total height of the options box, 0 when the item has no options. */
+    const measureOptionRows = (rows: PrescriptionOptionRow[]): number => {
+        if (rows.length === 0) {
+            return 0;
+        }
+
+        const body = rows.reduce((sum, row) => {
+            const { labelLines, valueLines } = layoutOptionRow(row);
+            const lines = Math.max(labelLines.length, valueLines.length);
+
+            return sum + lines * OPTION_BOX.lineHeight + OPTION_BOX.padY * 2;
+        }, 0);
+
+        return body + OPTION_BOX.bottomGap;
+    };
+
+    /**
+     * Options box under an item's Material line: one `Label | Value` row per
+     * selected option, on a light panel with an accent bar. A row taller than
+     * the space left is continued on the next page line by line.
+     */
+    const drawOptionRows = (rows: PrescriptionOptionRow[]): void => {
+        if (rows.length === 0) {
+            return;
+        }
+
+        const { padX, padY, lineHeight } = OPTION_BOX;
+        const pageBottom = pageHeight - margin;
+
+        rows.forEach((row, rowIndex) => {
+            const { labelLines, valueLines } = layoutOptionRow(row);
+            const totalLines = Math.max(labelLines.length, valueLines.length);
+            let drawn = 0;
+
+            while (drawn < totalLines) {
+                const room = pageBottom - rightY - padY * 2;
+                const fit = Math.floor(room / lineHeight);
+
+                if (fit < 1) {
+                    startNewPage();
+
+                    continue;
+                }
+
+                const count = Math.min(fit, totalLines - drawn);
+                const height = count * lineHeight + padY * 2;
+
+                doc.setFillColor(BRAND.box);
+                doc.rect(rightX, rightY, rightWidth, height, 'F');
+                doc.setFillColor(BRAND.primary);
+                doc.rect(rightX, rightY, 1.5, height, 'F');
+
+                if (rowIndex > 0 && drawn === 0) {
+                    doc.setDrawColor(BRAND.boxLine);
+                    doc.setLineWidth(0.5);
+                    doc.line(
+                        rightX + 1.5,
+                        rightY,
+                        rightX + rightWidth,
+                        rightY,
+                    );
+                }
+
+                const baseline = rightY + padY + 6.5;
+
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7.5);
+                doc.setTextColor(BRAND.muted);
+                labelLines
+                    .slice(drawn, drawn + count)
+                    .forEach((line, index) => {
+                        doc.text(
+                            line,
+                            rightX + padX,
+                            baseline + index * lineHeight,
+                        );
+                    });
+
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(8);
+                doc.setTextColor(BRAND.text);
+                valueLines
+                    .slice(drawn, drawn + count)
+                    .forEach((line, index) => {
+                        doc.text(
+                            line,
+                            rightX + padX + optionLabelWidth + OPTION_BOX.gap,
+                            baseline + index * lineHeight,
+                        );
+                    });
+
+                rightY += height;
+                drawn += count;
+            }
+        });
+
+        rightY += OPTION_BOX.bottomGap;
+    };
+
     rightSection(causesTitle);
 
     const bridgeTeeth = new Set<number>();
@@ -354,15 +503,20 @@ export async function buildPrescriptionPdfBlob(
                 item.teeth.length > 0 &&
                 item.teeth.every((tooth) => bridgeTeeth.has(tooth));
 
+            const optionRows = prescriptionItemOptionRows(item, catalog);
+            const optionsHeight = measureOptionRows(optionRows);
+
             ensureSpace(56);
+            // Keep an item together with its options box when the box fits on
+            // one page; a very long box is split row by row while drawing.
+            const keepTogether =
+                optionsHeight > 0 &&
+                56 + optionsHeight <= pageHeight - margin * 2 - 52 - 30;
+            const neededHeight = 56 + (keepTogether ? optionsHeight : 0);
+
             // sync page break for both columns when right overflows mid-item
-            if (rightY > pageHeight - margin - 56) {
-                doc.addPage();
-                drawPageChrome();
-                leftY = margin + 52;
-                rightY = margin + 52;
-                y = rightY;
-                rightSection(`${causesTitle} (continued)`);
+            if (rightY + neededHeight > pageHeight - margin) {
+                startNewPage();
             }
 
             const title = `${index + 1}. ${prescriptionItemTitle(item, product?.label)}`;
@@ -377,8 +531,9 @@ export async function buildPrescriptionPdfBlob(
             });
             writeRight(
                 `Material: ${item.material || '—'} · Shade: ${item.shade || draft.shade || '—'}`,
-                { size: 8, gap: 2 },
+                { size: 8, gap: optionRows.length > 0 ? 0 : 2 },
             );
+            drawOptionRows(optionRows);
             writeRight(
                 prescriptionItemDetail(item, product?.label, draft.items),
                 {

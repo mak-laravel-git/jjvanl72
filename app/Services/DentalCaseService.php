@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class DentalCaseService
 {
@@ -501,6 +502,47 @@ class DentalCaseService
                 $this->storeUploadedFile($case, $user, (string) $code, $upload);
             }
         }
+    }
+
+    /**
+     * Replaces the stored prescription PDF of a case with a freshly generated
+     * one, without touching the case itself (no version bump, status or items).
+     * The new file is stored first and the old ones are removed only after the
+     * database change committed, so a failure never leaves a case without PDF.
+     */
+    public function replacePrescriptionFile(DentalCase $case, User $user, UploadedFile $upload): DentalCaseFile
+    {
+        $code = DentalCaseFileZipService::PRESCRIPTION_CODE;
+        $newFile = null;
+
+        try {
+            [$stored, $obsolete] = DB::transaction(function () use ($case, $user, $upload, $code, &$newFile): array {
+                $locked = DentalCase::query()->whereKey($case->id)->lockForUpdate()->firstOrFail();
+
+                $obsolete = $locked->files()
+                    ->where('requirement_code_snapshot', $code)
+                    ->get();
+
+                $stored = $this->storeUploadedFile($locked, $user, $code, $upload);
+                $newFile = $stored;
+
+                $obsolete->each(fn (DentalCaseFile $file) => $file->delete());
+
+                return [$stored, $obsolete];
+            });
+        } catch (Throwable $exception) {
+            if ($newFile !== null) {
+                Storage::disk($newFile->storage_disk)->delete($newFile->storage_path);
+            }
+
+            throw $exception;
+        }
+
+        $obsolete->each(function (DentalCaseFile $file): void {
+            Storage::disk($file->storage_disk)->delete($file->storage_path);
+        });
+
+        return $stored;
     }
 
     private function storeUploadedFile(
