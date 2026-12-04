@@ -204,6 +204,33 @@ class AllCasesController extends Controller
     }
 
     /**
+     * Replaces the stored prescription PDF with one the browser just generated
+     * from the case's current data (same builder as the create-case editor).
+     */
+    public function regeneratePrescription(Request $request, string $case): JsonResponse
+    {
+        $user = $request->user();
+
+        abort_if($user === null, 403);
+
+        $record = DentalCase::query()
+            ->withCount('items')
+            ->where('case_number', $case)
+            ->first();
+
+        abort_if($record === null || $record->items_count === 0, 404);
+        abort_unless($user->can('update', $record), 403);
+
+        $validated = $request->validate([
+            'prescription' => ['required', 'file', 'mimetypes:application/pdf', 'max:10240'],
+        ]);
+
+        $this->dentalCases->replacePrescriptionFile($record, $user, $validated['prescription']);
+
+        return response()->json(['message' => "Prescription PDF for {$record->case_number} was regenerated."]);
+    }
+
+    /**
      * Case data the browser needs to generate a price-free prescription PDF
      * when no prescription file was stored for the case.
      */

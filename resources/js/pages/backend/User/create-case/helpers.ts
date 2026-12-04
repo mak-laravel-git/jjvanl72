@@ -1561,6 +1561,144 @@ export function bridgePonticTeeth(
     );
 }
 
+export type PrescriptionOptionRow = { label: string; value: string };
+
+/** Config keys that are internal or already printed elsewhere on the PDF. */
+const PDF_HIDDEN_CONFIG_KEYS = new Set([
+    'information',
+    'toothFeatures',
+    'clasp',
+    'rests',
+]);
+
+function humanizeConfigKey(key: string): string {
+    const spaced = key
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[_-]+/g, ' ')
+        .trim();
+
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/**
+ * Selected options (design parameters + additional information) of one
+ * prescription line, in the order the create-case options panel shows them.
+ * Only chosen values are returned. Never throws: the prescription PDF is built
+ * during case save, so any problem here must degrade to "no options".
+ */
+export function prescriptionItemOptionRows(
+    item: PrescriptionItem,
+    catalog: CaseCreateCatalog,
+): PrescriptionOptionRow[] {
+    try {
+        const config = item.config ?? {};
+        const parameters = catalog.products[item.productKey]?.parameters ?? [];
+        const isPartial =
+            item.productKey === 'castPartial' ||
+            item.productKey === 'acrylicPartial';
+        const materialId =
+            item.materialId ??
+            materialsForProduct(catalog, item.productKey).find(
+                (entry) => entry.name === item.material,
+            )?.id ??
+            null;
+        const planningPlusGuide =
+            config.applianceDesign === PLANNING_PLUS_GUIDE;
+        const rows: PrescriptionOptionRow[] = [];
+        const knownFields = new Set(
+            parameters.map((parameter) => parameter.fieldName),
+        );
+
+        // A material-specific parameter wins over the generic one of the same field.
+        const applicable = parameters.filter(
+            (parameter) =>
+                parameter.materialId === null ||
+                parameter.materialId === materialId,
+        );
+        const ordered = [
+            ...applicable.filter((parameter) => parameter.materialId !== null),
+            ...applicable.filter((parameter) => parameter.materialId === null),
+        ];
+        const chosen = new Map<string, (typeof parameters)[number]>();
+
+        ordered.forEach((parameter) => {
+            if (!chosen.has(parameter.fieldName)) {
+                chosen.set(parameter.fieldName, parameter);
+            }
+        });
+
+        applicable.forEach((parameter) => {
+            const { fieldName } = parameter;
+
+            if (
+                chosen.get(fieldName) !== parameter ||
+                PDF_HIDDEN_CONFIG_KEYS.has(fieldName)
+            ) {
+                return;
+            }
+
+            if (
+                (fieldName === 'preferredBrand' ||
+                    fieldName === 'planningApproval') &&
+                !planningPlusGuide
+            ) {
+                return;
+            }
+
+            if (isPartial && (fieldName === 'clasp' || fieldName === 'rests')) {
+                return;
+            }
+
+            const raw = config[fieldName];
+
+            if (typeof raw !== 'string' || raw.trim() === '') {
+                return;
+            }
+
+            const labelFor = (value: string): string =>
+                parameter.options.find((option) => option.value === value)
+                    ?.label ?? value;
+            let value: string;
+
+            if (parameter.type === 'multi_option') {
+                value = parseMultiOptionValues(raw).map(labelFor).join(', ');
+            } else if (parameter.type === 'option') {
+                value = labelFor(raw.trim());
+            } else {
+                value = raw.trim();
+            }
+
+            if (value !== '') {
+                rows.push({ label: parameter.name, value });
+            }
+        });
+
+        // Legacy / fallback config keys that have no catalog parameter.
+        Object.entries(config).forEach(([key, raw]) => {
+            if (
+                knownFields.has(key) ||
+                PDF_HIDDEN_CONFIG_KEYS.has(key) ||
+                typeof raw !== 'string' ||
+                raw.trim() === ''
+            ) {
+                return;
+            }
+
+            rows.push({ label: humanizeConfigKey(key), value: raw.trim() });
+        });
+
+        const information = String(config.information ?? '').trim();
+
+        if (information !== '') {
+            rows.push({ label: 'Information', value: information });
+        }
+
+        return rows;
+    } catch {
+        return [];
+    }
+}
+
 export function prescriptionItemTitle(
     item: PrescriptionItem,
     productLabel?: string,

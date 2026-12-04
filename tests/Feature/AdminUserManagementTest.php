@@ -10,6 +10,7 @@ use App\Models\DentalProductGroup;
 use App\Models\User;
 use App\Support\AppPermissions;
 use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -213,6 +214,102 @@ test('admin prescription draft returns 404 when the case has no items', function
     $this->actingAs($admin)
         ->getJson(route('admin.cases.prescription.draft', $case->case_number))
         ->assertNotFound();
+});
+
+test('admins can regenerate the stored prescription pdf', function () {
+    Storage::fake('local');
+
+    $admin = createAdminPanelUser('cases-rx-regen@dev.com');
+    $case = DentalCase::factory()->submitted()->create(['case_number' => 'ADX-56003']);
+    DentalCaseItem::factory()->create(['case_id' => $case->id]);
+    $oldPath = 'dental-cases/'.$case->id.'/old-rx.pdf';
+    Storage::disk('local')->put($oldPath, '%PDF-old');
+    DentalCaseFile::factory()->create([
+        'case_id' => $case->id,
+        'requirement_code_snapshot' => 'prescription',
+        'storage_disk' => 'local',
+        'storage_path' => $oldPath,
+        'original_name' => 'old-rx.pdf',
+        'uploaded_by_user_id' => $admin->id,
+    ]);
+    $otherFile = DentalCaseFile::factory()->create([
+        'case_id' => $case->id,
+        'requirement_code_snapshot' => 'upperArch',
+        'storage_disk' => 'local',
+        'storage_path' => 'dental-cases/'.$case->id.'/upper.stl',
+        'uploaded_by_user_id' => $admin->id,
+    ]);
+    $lockVersion = $case->fresh()->lock_version;
+
+    $this->actingAs($admin)
+        ->postJson(route('admin.cases.prescription.regenerate', $case->case_number), [
+            'prescription' => UploadedFile::fake()->create('ADX-56003-prescription.pdf', 12, 'application/pdf'),
+        ])
+        ->assertOk();
+
+    $prescriptions = $case->files()->where('requirement_code_snapshot', 'prescription')->get();
+
+    expect($prescriptions)->toHaveCount(1)
+        ->and($prescriptions->first()->original_name)->toBe('ADX-56003-prescription.pdf')
+        ->and($case->files()->whereKey($otherFile->id)->exists())->toBeTrue()
+        ->and($case->fresh()->lock_version)->toBe($lockVersion);
+
+    Storage::disk('local')->assertMissing($oldPath);
+    Storage::disk('local')->assertExists($prescriptions->first()->storage_path);
+});
+
+test('admin prescription regenerate rejects a missing or non-pdf upload', function () {
+    Storage::fake('local');
+
+    $admin = createAdminPanelUser('cases-rx-regen-invalid@dev.com');
+    $case = DentalCase::factory()->submitted()->create();
+    DentalCaseItem::factory()->create(['case_id' => $case->id]);
+
+    $this->actingAs($admin)
+        ->postJson(route('admin.cases.prescription.regenerate', $case->case_number))
+        ->assertJsonValidationErrors('prescription');
+
+    $this->actingAs($admin)
+        ->postJson(route('admin.cases.prescription.regenerate', $case->case_number), [
+            'prescription' => UploadedFile::fake()->image('rx.png'),
+        ])
+        ->assertJsonValidationErrors('prescription');
+
+    expect($case->files()->count())->toBe(0);
+});
+
+test('admin prescription regenerate returns 404 when the case has no items or does not exist', function () {
+    Storage::fake('local');
+
+    $admin = createAdminPanelUser('cases-rx-regen-empty@dev.com');
+    $case = DentalCase::factory()->submitted()->create();
+    $upload = fn () => UploadedFile::fake()->create('rx.pdf', 12, 'application/pdf');
+
+    $this->actingAs($admin)
+        ->postJson(route('admin.cases.prescription.regenerate', $case->case_number), ['prescription' => $upload()])
+        ->assertNotFound();
+
+    $this->actingAs($admin)
+        ->postJson(route('admin.cases.prescription.regenerate', 'ADX-00000'), ['prescription' => $upload()])
+        ->assertNotFound();
+
+    expect($case->files()->count())->toBe(0);
+});
+
+test('users without case permissions cannot regenerate a prescription pdf', function () {
+    Storage::fake('local');
+
+    createAdminPanelUser('cases-rx-regen-owner@dev.com');
+    $case = DentalCase::factory()->submitted()->create();
+    DentalCaseItem::factory()->create(['case_id' => $case->id]);
+
+    $this->actingAs(User::factory()->create())
+        ->postJson(route('admin.cases.prescription.regenerate', $case->case_number), [
+            'prescription' => UploadedFile::fake()->create('rx.pdf', 12, 'application/pdf'),
+        ])
+        ->assertForbidden();
+
+    expect($case->files()->count())->toBe(0);
 });
 
 test('admin case list flags cases that have prescription items', function () {
